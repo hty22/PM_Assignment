@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>QuoteReady · 견적 문의 점검</title>
+  <style>
+    :root{color-scheme:light;--ink:#192f38;--muted:#50626a;--line:#ced9dc;--accent:#006755}
+    *{box-sizing:border-box}
+    body{margin:0;background:#f2f5f4;color:var(--ink);font:16px/1.6 "Segoe UI","Malgun Gothic",sans-serif}
+    header{background:#183b40;color:white;border-bottom:4px solid #71c5a3}
+    header div,main{width:min(1080px,92%);margin:auto}
+    header div{padding:16px 0;font-size:23px;font-weight:750;letter-spacing:-.8px}
+    header span{color:#a0dfc1}
+    main{padding:32px 0 64px}
+    h1,h2,p,blockquote{margin:0}
+    h1{font-size:clamp(27px,4vw,38px);letter-spacing:-.055em;line-height:1.3}
+    h2{font-size:20px;letter-spacing:-.045em;margin-bottom:14px}
+    main>p{margin:8px 0 24px;color:var(--muted)}
+    .top{display:grid;grid-template-columns:2fr 3fr;gap:18px;align-items:start}
+    section{background:white;border:1px solid var(--line);border-radius:12px;padding:24px}
+    main>section{margin-top:18px}
+    .source{background:#e6f0eb;border-color:#bfd2c8}
+    blockquote{font:22px/1.55 Georgia,serif;color:#21433b;margin-top:20px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+    .address{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:14px}
+    label{display:block;font-weight:650;font-size:14px}
+    input,select,textarea{width:100%;border:1px solid #a7b8bd;border-radius:6px;background:white;color:var(--ink);font:inherit;padding:9px 11px;margin-top:4px}
+    button{font:inherit;font-weight:650;cursor:pointer;color:white;background:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:8px 15px}
+    button.secondary{background:white;color:var(--accent)}
+    button:disabled{color:#667477;background:#e6ebea;border-color:#dce2e1;cursor:default}
+    :focus-visible{outline:3px solid #2879ae;outline-offset:2px}
+    [aria-invalid=true]{border-color:#a22929}
+    .error{color:#a22929}
+    .note{font-size:14px;color:var(--muted)}
+    .error:not(:empty),.note:not(:empty),#result:not(:empty){margin-top:10px}
+    textarea{margin:12px 0;resize:vertical;min-height:175px;line-height:1.6}
+    ul{margin:6px 0 0;padding-left:1.5em}
+    @media(max-width:720px){.top{grid-template-columns:1fr}section{padding:18px}.address{grid-template-columns:1fr}}
+    @media(max-width:420px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <header><div>Quote<span>Ready</span></div></header>
+  <main>
+    <h1>해외 바이어 견적 문의 점검</h1>
+    <p>문의에서 확인한 조건을 입력하고, 추가로 필요한 정보만 영문으로 요청하세요.</p>
+    <div class="top">
+      <section class="source">
+        <h2>바이어 문의</h2>
+        <button class="secondary" id="example" aria-expanded="false" aria-controls="mail">예시 문의 열기</button>
+        <blockquote id="mail" lang="en" hidden>We’re interested in 500 units of your T20 tumbler with our logo. Could you send us a quote including delivery?</blockquote>
+      </section>
+      <section id="conditions">
+        <h2>견적 조건 입력</h2>
+        <div class="grid">
+          <label>모델명<input id="model"></label>
+          <div><label for="quantity">수량</label><input id="quantity" inputmode="numeric" aria-describedby="quantityError"><p id="quantityError" class="error" aria-live="polite"></p></div>
+          <label>로고 인쇄<select id="logo"><option value="">미언급</option><option value="yes">요청</option><option value="no">요청하지 않음</option></select></label>
+          <label>견적 유형<select id="quote"><option value="">미기재</option><option value="unit">제품 단가만</option><option value="delivery">배송비 포함</option></select></label>
+        </div>
+        <div class="grid address">
+          <label>배송 국가<input id="country"></label>
+          <label>배송 도시<input id="city"></label>
+          <label>우편번호<input id="postal"></label>
+        </div>
+      </section>
+    </div>
+    <section>
+      <h2>추가 확인 항목</h2>
+      <button class="secondary" id="check">조건 점검</button>
+      <div id="result" aria-live="polite"></div>
+    </section>
+    <section>
+      <h2>영문 회신</h2>
+      <button id="generate">영문 회신 만들기</button>
+      <p id="replaceNote" class="note" hidden>다시 만들면 현재 편집본을 새 초안으로 교체합니다.</p>
+      <textarea id="draft" lang="en" aria-label="영문 회신 본문" hidden></textarea>
+      <button class="secondary" id="copy" disabled>회신 복사</button>
+      <p id="staleNote" class="note" role="status"></p>
+      <p id="copyNote" class="note" role="status"></p>
+    </section>
+    <p id="saveNote" class="note" role="status"></p>
+  </main>
+  <script>
+    'use strict';
+    const byId = id => document.getElementById(id);
+    const fields = [...document.querySelectorAll('#conditions input, #conditions select')];
+    const draft = byId('draft');
+    const storageKey = 'QuoteReady.currentInquiry.v1';
+    let checked = false;
+    let generated = false;
+    let stale = false;
+
+    function save() {
+      const values = Object.fromEntries(fields.map(field => [field.id, field.value]));
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({values, checked, generated, stale, body: draft.value}));
+        byId('saveNote').textContent = '';
+      } catch {
+        byId('saveNote').textContent = '브라우저에 저장하지 못했습니다. 이 창에서 계속 작성할 수 있습니다.';
+      }
+    }
+
+    function restore() {
+      try {
+        const record = JSON.parse(localStorage.getItem(storageKey));
+        if (!record) return;
+        for (const field of fields) {
+          if (typeof record.values?.[field.id] === 'string') field.value = record.values[field.id];
+        }
+        checked = record.checked === true;
+        generated = record.generated === true;
+        stale = record.stale === true;
+        draft.value = typeof record.body === 'string' ? record.body : '';
+      } catch {
+        byId('saveNote').textContent = '저장된 기록을 불러오지 못했습니다.';
+      }
+    }
+
+    const rules = {
+      model: ['모델명', '견적 대상 제품 확인', 'Which model would you like us to quote?'],
+      quantity: ['수량', '주문 수량 확인', 'How many units would you like us to quote?'],
+      quote: ['견적 유형', '가격에 포함할 범위 확인', 'Would you like unit pricing only, or should we include shipping?'],
+      country: ['배송 국가', '배송비 산정에 필요', 'country'],
+      city: ['배송 도시', '배송비 산정에 필요', 'city'],
+      postal: ['우편번호', '배송비 산정에 필요', 'postal code']
+    };
+    const addressKeys = ['country', 'city', 'postal'];
+
+    function inspect() {
+      const values = Object.fromEntries(fields.map(field => [field.id, field.value.trim()]));
+      const invalid = values.quantity !== '' && !/^0*[1-9][0-9]*$/.test(values.quantity);
+      const required = ['model', 'quantity', 'quote'];
+      if (values.quote === 'delivery') required.push(...addressKeys);
+      return {values, invalid, missing: required.filter(key => !values[key])};
+    }
+
+    function compose({values, missing}) {
+      const {model, quantity, logo} = values;
+      const product = model ? 'the ' + model + ' tumbler' : 'our tumblers';
+      const units = quantity.replace(/^0+/, '');
+      let interest = units ? units + (units === '1' ? ' unit of ' : ' units of ') + product : product;
+      if (logo === 'yes') interest += ' with your logo';
+      const questions = missing.filter(key => !addressKeys.includes(key)).map(key => rules[key][2]);
+      const address = missing.filter(key => addressKeys.includes(key)).map(key => rules[key][2]);
+      if (address.length) {
+        const list = new Intl.ListFormat('en', {style: 'long', type: 'conjunction'}).format(address);
+        questions.push('Could you share the delivery ' + list + ' so we can include shipping in our quotation?');
+      }
+      const next = questions.length ? questions.join('\n') : 'We’ll prepare a quotation based on the details you provided.';
+      return ['Hello,', 'Thank you for your interest in ' + interest + '.', next, 'Best regards,\nSales Team'].join('\n\n');
+    }
+
+    function render(state = inspect()) {
+      const {invalid, missing} = state;
+      byId('quantityError').textContent = invalid ? '수량은 1 이상의 정수로 입력해 주세요.' : '';
+      byId('quantity').setAttribute('aria-invalid', String(invalid));
+      const result = byId('result');
+      result.replaceChildren();
+      if (checked) {
+        result.textContent = invalid ? '수량을 수정하면 점검 결과를 확인할 수 있습니다.'
+          : missing.length ? '추가 확인 항목 ' + missing.length + '개' : '추가 확인 항목 0개 · 견적 준비 가능';
+        if (!invalid && missing.length) {
+          const list = document.createElement('ul');
+          for (const key of missing) {
+            const item = document.createElement('li');
+            item.textContent = rules[key][0] + ' · ' + rules[key][1];
+            list.append(item);
+          }
+          result.append(list);
+        }
+      }
+      byId('generate').disabled = invalid;
+      byId('generate').textContent = generated ? '다시 만들기' : '영문 회신 만들기';
+      draft.hidden = !generated;
+      byId('replaceNote').hidden = !generated;
+      byId('copy').disabled = !generated || stale || invalid || !draft.value.trim();
+      byId('staleNote').textContent = stale ? '조건이 변경되었습니다. 회신을 다시 만들어 주세요.' : '';
+    }
+
+    byId('example').onclick = () => {
+      const mail = byId('mail');
+      mail.hidden = !mail.hidden;
+      byId('example').setAttribute('aria-expanded', String(!mail.hidden));
+      byId('example').textContent = mail.hidden ? '예시 문의 열기' : '예시 문의 접기';
+    };
+    function conditionsChanged() {
+      stale = generated;
+      byId('copyNote').textContent = '';
+      render();
+      save();
+    }
+    for (const field of fields) {
+      field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', conditionsChanged);
+    }
+    byId('check').onclick = () => {
+      checked = true;
+      render();
+      save();
+    };
+    byId('generate').onclick = () => {
+      const state = inspect();
+      if (state.invalid) return;
+      checked = generated = true;
+      stale = false;
+      draft.value = compose(state);
+      byId('copyNote').textContent = '';
+      render(state);
+      save();
+    };
+    draft.oninput = () => {
+      byId('copyNote').textContent = '';
+      render();
+      save();
+    };
+    byId('copy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(draft.value);
+        byId('copyNote').textContent = '회신을 복사했습니다.';
+      } catch {
+        byId('copyNote').textContent = '자동 복사에 실패했습니다. 본문을 선택해 직접 복사해 주세요.';
+        draft.focus();
+        draft.select();
+      }
+    };
+    restore();
+    render();
+  </script>
+</body>
+</html>
